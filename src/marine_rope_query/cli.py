@@ -30,6 +30,7 @@ def run_demo_command(engine: MarineRopeQueryEngine, root: Path) -> Dict[str, Any
             sea_area=item.get("sea_area", "NORTH_ATLANTIC"),
             ambient_temp_c=item.get("ambient_temp_c", 5.0),
             query_utc=item.get("query_utc", "2026-06-01T12:00:00Z"),
+            required_society=item.get("required_society"),
         )
         results.append(res)
     return {
@@ -51,6 +52,7 @@ def run_degraded_command(engine: MarineRopeQueryEngine, root: Path) -> Dict[str,
             sea_area=item.get("sea_area", "ARCTIC"),
             ambient_temp_c=item.get("ambient_temp_c", -30.0),
             query_utc=item.get("query_utc", "2026-06-01T00:00:00Z"),
+            required_society=item.get("required_society"),
         )
         query_outcomes.append(res)
 
@@ -89,6 +91,7 @@ def run_probe_command(engine: MarineRopeQueryEngine, root: Path, top_k: int) -> 
             expected_relevants=tuple(c.get("expected_relevants", [])),
             expected_blocked_targets=tuple(c.get("expected_blocked_targets", [])),
             expected_ood=bool(c.get("expected_ood", False)),
+            required_society=c.get("required_society"),
         )
         for c in raw_cases
     ]
@@ -113,6 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rewrite.add_argument("--sea-area", default="NORTH_ATLANTIC", help="Sea area code")
     p_rewrite.add_argument("--temp-c", type=float, default=5.0, help="Ambient temperature in Celsius")
     p_rewrite.add_argument("--utc", default="2026-06-01T12:00:00Z", help="Evaluation UTC timestamp")
+    p_rewrite.add_argument(
+        "--required-society",
+        default=None,
+        help="Ship-mandated classification society (e.g. DNV/ABS/CCS/LR); other-society certs cannot substitute",
+    )
 
     p_pub = sub.add_parser("publish", help="Publish a new lexicon edition")
     p_pub.add_argument("--label", required=True, help="Edition label")
@@ -162,6 +170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             sea_area=args.sea_area,
             ambient_temp_c=args.temp_c,
             query_utc=args.utc,
+            required_society=args.required_society,
         )
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0

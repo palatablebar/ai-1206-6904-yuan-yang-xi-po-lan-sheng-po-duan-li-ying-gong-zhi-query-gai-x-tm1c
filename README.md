@@ -34,8 +34,8 @@ docker compose down --remove-orphans
 - `hawser_term_lexer`：海事多语/英公制混写解析、零宽控制字符剥离及原始字符/UTF-8 字节区间偏移映射。
 - `breakload_unit_norm`：最小破断力（MBL）`kN`/`tf`/`LT`/`kgf` 高精度换算、8股/12股编织直径与纤维材质归一化。
 - `fiber_alias_tree`：缆绳材质俗称图 Tarjan 强连通分量消环与长度归一化受限束搜索改写树。
-- `cryo_sheath_gate`：极地低温护套玻璃化脆断禁代判定与船级社认证 `[start, end)` 严格半开 UTC 窗口核验。
-- `mooring_rank_cal`：平移 LogSumExp/Softmax 稳定打分、温度缩放概率校准与 Helmholtz 自由能 OOD 拒识。
+- `cryo_sheath_gate`：极地低温护套玻璃化脆断禁代判定、船方指定船级社严格准入（禁止别家证书顶替）、认证 `[start, end)` 严格半开 UTC 窗口核验，以及旧询单缺时区的 UTC 候选包络判定（跨换证点挂起人工，不整单退回、不猜测时区）。
+- `mooring_rank_cal`：平移 LogSumExp/Softmax 稳定打分、温度缩放概率校准与 Helmholtz 自由能 OOD 拒识（仅对持证放行分支排序，无有效证书护套已在 gate 阶段剔除）。
 - `rope_lexicon_hub`：耐磨护套词典换版与回滚、SQLite WAL `BEGIN IMMEDIATE` 乐观锁及下游缓存失效广播。
-- `hawser_receipt_log`：改写树与低温脆断错代阻断凭证审计台账及临时文件原子替换 JSON 导出。
+- `hawser_receipt_log`：改写树与低温脆断错代阻断凭证审计台账，回执按准入结果冻结实际采信的船级社证书与时区包络证据，并经临时文件原子替换 JSON 导出。
 - `rope_recall_probe`：离线检索改写命中率与错代阻断率评测探针（含零正例/零命中边界安全返回）。

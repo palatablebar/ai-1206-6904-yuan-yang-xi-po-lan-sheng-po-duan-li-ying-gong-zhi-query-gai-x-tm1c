@@ -92,6 +92,107 @@ class TestCryoSheathGate(unittest.TestCase):
         self.assertFalse(r3.cache_hit)
         self.assertEqual(r3.config_hash, "cfg-2")
 
+    def test_naive_timestamp_resolves_to_full_plausible_envelope(self) -> None:
+        window = self.gate.resolve_time_window("2026-06-15T12:00:00")
+        self.assertTrue(window.tz_uncertain)
+        # Earliest UTC interpretation is UTC+14 (subtract 14h), latest is UTC-12 (add 12h).
+        self.assertEqual(window.plausible_utc_from, "2026-06-14T22:00:00Z")
+        self.assertEqual(window.plausible_utc_until, "2026-06-16T00:00:00Z")
+        self.assertIn("UTC-12:00", window.assumed_offsets)
+        self.assertIn("UTC+14:00", window.assumed_offsets)
+
+    def test_explicit_timestamp_collapses_envelope_to_instant(self) -> None:
+        for stamped in ("2026-06-15T12:00:00Z", "2026-06-15T20:00:00+08:00"):
+            window = self.gate.resolve_time_window(stamped)
+            self.assertFalse(window.tz_uncertain)
+            self.assertEqual(window.plausible_utc_from, window.plausible_utc_until)
+            self.assertEqual(window.plausible_utc_from, "2026-06-15T12:00:00Z")
+
+    def test_naive_timestamp_inside_window_auto_releases_across_envelope(self) -> None:
+        tree = self._tree_with("SH_UHMWPE_CRYO")
+        res = self.gate.evaluate(tree, "ARCTIC", -30.0, "2026-06-15T12:00:00")
+        self.assertTrue(res.time_window.tz_uncertain)
+        self.assertEqual(len(res.approved_branches), 1)
+        self.assertEqual(len(res.accepted_certificates), 1)
+        self.assertEqual(res.accepted_certificates[0].cert_id, "DNV-1")
+
+    def test_naive_timestamp_crossing_renewal_point_is_held_not_rejected(self) -> None:
+        renewal_certs = self.certs + (
+            ClassCertificate(
+                "DNV-2", "DNV", "SH_UHMWPE_CRYO",
+                "2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z", -55.0,
+            ),
+        )
+        gate = CryoSheathGateService(self.sheaths, renewal_certs, config_hash="cfg-renew")
+        tree = self._tree_with("SH_UHMWPE_CRYO")
+        # Naive wall clock at the renewal instant: some plausible zones still see DNV-1,
+        # others already see DNV-2. The order must not be rejected wholesale.
+        res = gate.evaluate(tree, "ARCTIC", -30.0, "2027-01-01T00:00:00")
+        self.assertTrue(res.time_window.tz_uncertain)
+        self.assertEqual(len(res.approved_branches), 0)
+        self.assertEqual(res.blocked_items[0].reason_code, "CERT_TZ_AMBIGUOUS_HOLD")
+        # Other unaffected branches in the same order are still evaluated independently.
+        tree_two = self._tree_with("SH_UHMWPE_CRYO", "SH_PU_LOWTEMP")
+        res_two = gate.evaluate(tree_two, "NORTH_ATLANTIC", -5.0, "2027-01-01T00:00:00")
+        blocked_codes = {b.reason_code for b in res_two.blocked_items}
+        self.assertIn("CERT_TZ_AMBIGUOUS_HOLD", blocked_codes)
+
+    def test_explicit_offset_at_renewal_boundary_picks_new_cert(self) -> None:
+        renewal_certs = self.certs + (
+            ClassCertificate(
+                "DNV-2", "DNV", "SH_UHMWPE_CRYO",
+                "2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z", -55.0,
+            ),
+        )
+        gate = CryoSheathGateService(self.sheaths, renewal_certs, config_hash="cfg-renew")
+        tree = self._tree_with("SH_UHMWPE_CRYO")
+        # 2027-01-01T08:00:00+08:00 == 2027-01-01T00:00:00Z, new cert starts (half-open start inclusive).
+        res = gate.evaluate(tree, "ARCTIC", -30.0, "2027-01-01T08:00:00+08:00")
+        self.assertEqual(len(res.approved_branches), 1)
+        self.assertEqual(res.accepted_certificates[0].cert_id, "DNV-2")
+
+    def test_required_society_rejects_other_society_cert_substitution(self) -> None:
+        # SH_PU_LOWTEMP only has a CGS cert; requiring DNV must not fall back to it.
+        tree = self._tree_with("SH_PU_LOWTEMP")
+        res = self.gate.evaluate(tree, "NORTH_ATLANTIC", -5.0, "2026-07-01T00:00:00Z", required_society="DNV")
+        self.assertEqual(res.required_society, "DNV")
+        self.assertEqual(len(res.approved_branches), 0)
+        self.assertEqual(res.blocked_items[0].reason_code, "REQUIRED_SOCIETY_CERT_MISSING")
+
+    def test_required_society_accepts_matching_cert(self) -> None:
+        tree = self._tree_with("SH_UHMWPE_CRYO")
+        res = self.gate.evaluate(tree, "ARCTIC", -30.0, "2026-04-01T00:00:00Z", required_society="DNV")
+        self.assertEqual(len(res.approved_branches), 1)
+        self.assertEqual(res.accepted_certificates[0].society, "DNV")
+
+    def test_accepted_certificate_records_half_open_evidence(self) -> None:
+        tree = self._tree_with("SH_PU_LOWTEMP")
+        res = self.gate.evaluate(tree, "NORTH_ATLANTIC", -5.0, "2026-03-01T00:00:00Z")
+        self.assertEqual(len(res.accepted_certificates), 1)
+        evidence = res.accepted_certificates[0]
+        self.assertEqual(evidence.cert_id, "CCS-1")
+        self.assertEqual(evidence.society, "CCS")
+        self.assertEqual(evidence.accepted_at_utc, "2026-03-01T00:00:00Z")
+
+    def test_sheath_without_any_certificate_is_removed_before_ranking(self) -> None:
+        tree = self._tree_with("SH_PA_STD")
+        # Drop the LR cert so the sheath has no certificate at all.
+        certs_no_pa = tuple(c for c in self.certs if c.sheath_code != "SH_PA_STD")
+        gate = CryoSheathGateService(self.sheaths, certs_no_pa, config_hash="cfg-nocert")
+        res = gate.evaluate(tree, "NORTH_ATLANTIC", 10.0, "2026-04-01T00:00:00Z")
+        self.assertEqual(len(res.approved_branches), 0)
+        self.assertEqual(res.blocked_items[0].reason_code, "CERT_MISSING")
+
+    def test_decision_cache_key_includes_society_and_raw_timestamp(self) -> None:
+        tree = self._tree_with("SH_PU_LOWTEMP")
+        r1 = self.gate.evaluate(tree, "NORTH_ATLANTIC", -5.0, "2026-07-01T00:00:00Z")
+        r2 = self.gate.evaluate(tree, "NORTH_ATLANTIC", -5.0, "2026-07-01T00:00:00Z", required_society="CCS")
+        self.assertTrue(r2 is not r1)
+        self.assertEqual(len(r1.approved_branches), 1)
+        self.assertEqual(len(r2.approved_branches), 1)
+        r3 = self.gate.evaluate(tree, "NORTH_ATLANTIC", -5.0, "2026-07-01T00:00:00Z", required_society="DNV")
+        self.assertEqual(len(r3.approved_branches), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

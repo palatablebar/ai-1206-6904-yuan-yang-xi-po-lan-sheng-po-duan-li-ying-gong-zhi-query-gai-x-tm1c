@@ -18,6 +18,31 @@ class BlockedSubstitutionRecord:
 
 
 @dataclass(frozen=True)
+class AcceptedCertificateRecord:
+    """Certificate actually relied upon to admit a sheath, frozen into the receipt."""
+
+    cert_id: str
+    society: str
+    sheath_code: str
+    valid_from_utc: str
+    valid_until_utc: str
+    min_temp_c: float
+    accepted_at_utc: str
+
+
+@dataclass(frozen=True)
+class TimeWindowEvidence:
+    """Frozen evidence of how the query timestamp was interpreted at decision time."""
+
+    raw_query_ts: str
+    anchor_utc: str
+    tz_uncertain: bool
+    plausible_utc_from: str
+    plausible_utc_until: str
+    assumed_offsets: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class HawserDecisionReceipt:
     """Immutable audit receipt recording rewrite tree and block evidence."""
 
@@ -38,6 +63,9 @@ class HawserDecisionReceipt:
     digest_sha256: str
     created_at: str
     cache_hit: bool = False
+    required_society: str | None = None
+    time_window_evidence: TimeWindowEvidence | None = None
+    accepted_certificates: Tuple[AcceptedCertificateRecord, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)

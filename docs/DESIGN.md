@@ -24,6 +24,9 @@
 | 俗称图存在双向同义环（如 迪尼玛↔大力马） | 朴素递归建树发生死循环或栈溢出 | Tarjan 算法先求强连通分量并缩点为无环 DAG，显式记录环路路径 | `src/marine_rope_query/fiber_alias_tree/service.py` | `tests/test_fiber_alias_tree.py::TestFiberAliasTree::test_cyclic_alias_tarjan_condensation` |
 | 束搜索短路径偏置与低破断力误代 | 退化为单跳短词或用低破断力/低延展材质错代 | 引入长度惩罚归一化、`n-gram` 重复屏蔽以及 MBL/延展率硬约束过滤 | `src/marine_rope_query/fiber_alias_tree/service.py` | `tests/test_fiber_alias_tree.py::TestFiberAliasTree::test_beam_forbids_mbl_and_elongation_downgrade` |
 | 极地航线低温护套与认证临界时间点 | 认证到期边界秒误放行或双证时间重叠取值不定 | 统一 UTC 时间戳并按 `[start, end)` 半开判定，先做区间重叠冲突检测 | `src/marine_rope_query/cryo_sheath_gate/service.py` | `tests/test_cryo_sheath_gate.py::TestCryoSheathGate::test_half_open_utc_boundary_and_overlap` |
+| 旧询单缺时区且候选 UTC 解释跨过换证点 | 整单退回漏掉可用护套，或猜测时区误用过期证书 | 枚举候选偏移生成 UTC 闭包络；全区间有效才自动放行，跨换证点置 `CERT_TZ_AMBIGUOUS_HOLD` 挂起人工，护套间独立判定不连坐 | `src/marine_rope_query/cryo_sheath_gate/service.py` | `tests/test_cryo_sheath_gate.py::TestCryoSheathGate::test_naive_timestamp_crossing_renewal_point_is_held_not_rejected` |
+| 船方指定船级社而护套仅有别家证书 | 跨社顶替导致准入依据与船方要求不符 | `required_society` 过滤候选证书，别家证书不可见；缺证护套先剔除再进入排序 | `src/marine_rope_query/cryo_sheath_gate/service.py` | `tests/test_end_to_end.py::TestEndToEnd::test_required_society_filters_candidates_and_receipt_lists_accepted_cert` |
+| 证书规则换版致旧证失效 | 新询单沿用旧缓存结论，或历史回执被新规则覆盖 | 缓存键绑定 `config_hash`/原始时间戳/船级社，换版即清空重算；回执只读写并冻结原采信证书与时区证据 | `src/marine_rope_query/rope_lexicon_hub/service.py` | `tests/test_end_to_end.py::TestEndToEnd::test_rule_update_invalidates_old_conclusions_but_preserves_historic_receipt` |
 | 极端分数尺度与分布外无关查询 | 指数溢出产生 `NaN/Inf` 或对 OOD 给出高置信误判 | 先减去局部最大 Logit 再求指数，结合 Helmholtz 自由能阈值触发拒识 | `src/marine_rope_query/mooring_rank_cal/service.py` | `tests/test_mooring_rank_cal.py::TestMooringRankCal::test_extreme_logits_and_ood_rejection` |
 | 词典并发换版与陈旧缓存复用 | 过期版本号覆盖新版或下游仍沿用旧版改写缓存 | SQLite `BEGIN IMMEDIATE` 校验单调版本号，换版后计算新 `config_hash` 并广播失效下游三模块缓存 | `src/marine_rope_query/rope_lexicon_hub/service.py` | `tests/test_rope_lexicon_hub.py::TestRopeLexiconHub::test_optimistic_lock_and_invalidation_broadcast` |
 | 离线评测零正例或零命中查询 | 计算 Recall/MRR/NDCG 时发生 `0/0` 除零异常 | 显式计数空正例与零命中样本，按约定安全语义返回诊断状态码 | `src/marine_rope_query/rope_recall_probe/service.py` | `tests/test_rope_recall_probe.py::TestRopeRecallProbe::test_zero_positive_and_zero_hit_boundary` |
@@ -31,6 +34,7 @@
 ## 4. 核心一致性与工程不变式
 - **版本单调与传播一致性**：`rope_lexicon_hub` 每次发布或回滚均严格递增整型版本号并重算 SHA-256 `config_hash`，随后同步刷新 `fiber_alias_tree`、`cryo_sheath_gate` 与 `hawser_receipt_log` 的有效指纹，杜绝跨代缓存错配。
 - **物理安全守恒约束**：MBL 换算基于 `Decimal` 与标准重力加速度 `9.80665 m/s²`，任意改写分支不得降低最小破断力，浪涌尾缆不得降级至低延展纤维，极地低温航线严禁使用非极地认证护套。
+- **船级社准入与时区不确定性不变式**：指定船级社时仅采信该社证书，跨社证书永不顶替；无时区询单按全候选 UTC 包络判定，包络跨换证点只挂起不猜测、不整单退回；无有效证书护套在排序前剔除，回执仅列出实际采信证书。
 - **原子持久化与确定性重放**：SQLite WAL 事务保障写入原子性，JSON 导出通过同目录临时文件落盘加 `os.replace` 完成，相同输入与词典版本下输出完全确定可重放。
 
 ## 5. 当前范围与运行边界

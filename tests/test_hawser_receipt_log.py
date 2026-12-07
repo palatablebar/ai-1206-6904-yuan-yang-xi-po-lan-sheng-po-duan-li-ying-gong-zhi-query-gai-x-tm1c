@@ -123,6 +123,98 @@ class TestHawserReceiptLog(unittest.TestCase):
             svc = HawserReceiptLogService(store, config_hash="cfg-1")
             self.assertIsNone(svc.get_receipt("rcpt-nonexistent"))
 
+    def test_receipt_freezes_accepted_certificates_and_timezone_evidence(self) -> None:
+        from marine_rope_query.cryo_sheath_gate import AcceptedCertificate, TimeWindowResolution
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SqliteWalStore(Path(tmp) / "rcpt.sqlite3")
+            svc = HawserReceiptLogService(store, config_hash="cfg-1")
+            tree, cryo, ranking = self._sample_inputs()
+            window = TimeWindowResolution(
+                raw_query_ts="2026-06-01T00:00:00",
+                anchor_utc="2026-06-01T00:00:00",
+                tz_uncertain=True,
+                plausible_utc_from="2026-05-31T10:00:00Z",
+                plausible_utc_until="2026-06-01T12:00:00Z",
+                assumed_offsets=("UTC-12:00", "UTC+14:00"),
+            )
+            accepted = (
+                AcceptedCertificate(
+                    cert_id="DNV-1",
+                    society="DNV",
+                    sheath_code="SH_UHMWPE_CRYO",
+                    valid_from_utc="2026-01-01T00:00:00Z",
+                    valid_until_utc="2027-01-01T00:00:00Z",
+                    min_temp_c=-55.0,
+                    accepted_at_utc="2026-06-01T00:00:00",
+                ),
+            )
+            cryo = CryoGateDecision(
+                sea_area="ARCTIC",
+                ambient_temp_c=-30.0,
+                query_utc="2026-06-01T00:00:00",
+                polar_regime=True,
+                config_hash="cfg-1",
+                approved_branches=tree.branches,
+                blocked_items=(),
+                required_society="DNV",
+                time_window=window,
+                accepted_certificates=accepted,
+            )
+            rec = svc.build_and_persist("Q-TZ", "120tf HMPE", 1, "1176.798", "64.00", tree, cryo, ranking)
+            self.assertTrue(svc.verify_receipt_digest(rec))
+            self.assertEqual(rec.required_society, "DNV")
+            self.assertTrue(rec.time_window_evidence.tz_uncertain)
+            self.assertEqual(rec.accepted_certificates[0].cert_id, "DNV-1")
+            reloaded = svc.get_receipt(rec.receipt_id)
+            self.assertEqual(reloaded.accepted_certificates[0].society, "DNV")
+            self.assertEqual(reloaded.time_window_evidence.plausible_utc_until, "2026-06-01T12:00:00Z")
+
+    def test_legacy_receipt_without_new_fields_still_loads(self) -> None:
+        # Simulate a receipt persisted by an earlier build (no cert/time-window fields).
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SqliteWalStore(Path(tmp) / "rcpt.sqlite3")
+            svc = HawserReceiptLogService(store, config_hash="cfg-1")
+            legacy_payload = {
+                "receipt_id": "rcpt-legacy",
+                "query_id": "Q-OLD",
+                "raw_query": "legacy query",
+                "lexicon_version": 1,
+                "config_hash": "cfg-1",
+                "status_code": "REWRITE_OK",
+                "mbl_kn": None,
+                "diameter_mm": None,
+                "sea_area": "NORTH_ATLANTIC",
+                "ambient_temp_c": 5.0,
+                "query_utc": "2026-06-01T12:00:00Z",
+                "approved_candidates": [],
+                "blocked_substitutions": [],
+                "free_energy": -1.0,
+                "created_at": "2026-06-01T12:00:00Z",
+                "digest_sha256": "stale-digest",
+            }
+            import json as _json
+
+            with store.immediate_tx() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO hawser_receipts (
+                        receipt_id, query_id, raw_query, lexicon_version, config_hash,
+                        status, blocked_count, receipt_json, digest_sha256, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "rcpt-legacy", "Q-OLD", "legacy query", 1, "cfg-1",
+                        "REWRITE_OK", 0, _json.dumps(legacy_payload), "stale-digest",
+                        "2026-06-01T12:00:00Z",
+                    ),
+                )
+            rec = svc.get_receipt("rcpt-legacy")
+            self.assertIsNotNone(rec)
+            self.assertEqual(rec.query_id, "Q-OLD")
+            self.assertEqual(rec.accepted_certificates, ())
+            self.assertIsNone(rec.time_window_evidence)
+
 
 if __name__ == "__main__":
     unittest.main()

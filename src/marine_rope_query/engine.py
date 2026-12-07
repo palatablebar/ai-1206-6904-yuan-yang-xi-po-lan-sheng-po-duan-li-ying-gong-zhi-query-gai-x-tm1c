@@ -140,6 +140,7 @@ class MarineRopeQueryEngine:
         sea_area: str | None = None,
         ambient_temp_c: float | None = None,
         query_utc: str | None = None,
+        required_society: str | None = None,
         strict_acyclic: bool = False,
         persist_receipt: bool = True,
     ) -> Dict[str, Any]:
@@ -157,7 +158,13 @@ class MarineRopeQueryEngine:
         lex_res = self.lexer.tokenize(raw_query)
         norm_spec = self.normalizer.normalize(lex_res)
         rewrite_tree = self.fiber_tree.build_rewrite_tree(norm_spec, strict_acyclic=strict_acyclic)
-        cryo_decision = self.cryo_gate.evaluate(rewrite_tree, area, temp_c, ts_utc)
+        cryo_decision = self.cryo_gate.evaluate(
+            rewrite_tree,
+            area,
+            temp_c,
+            ts_utc,
+            required_society=required_society,
+        )
         has_num_spec = (norm_spec.mbl_kn is not None) or (norm_spec.diameter_mm is not None)
         ranking = self.rank_cal.score_and_calibrate(
             cryo_decision,
@@ -227,8 +234,11 @@ class MarineRopeQueryEngine:
                 "ambient_temp_c": cryo_decision.ambient_temp_c,
                 "query_utc": cryo_decision.query_utc,
                 "polar_regime": cryo_decision.polar_regime,
+                "required_society": cryo_decision.required_society,
+                "time_window": asdict(cryo_decision.time_window) if cryo_decision.time_window else None,
                 "overlap_conflicts": list(cryo_decision.overlap_conflicts),
                 "blocked_items": [asdict(item) for item in cryo_decision.blocked_items],
+                "accepted_certificates": [asdict(c) for c in cryo_decision.accepted_certificates],
             },
             "calibration": asdict(ranking.calibration),
             "candidates": [asdict(c) for c in ranking.candidates],
@@ -278,6 +288,7 @@ class MarineRopeQueryEngine:
                 sea_area=case.sea_area,
                 ambient_temp_c=case.ambient_temp_c,
                 query_utc=case.query_utc,
+                required_society=case.required_society,
                 persist_receipt=False,
             )
             preds = tuple(c["target_term"] for c in res["candidates"])

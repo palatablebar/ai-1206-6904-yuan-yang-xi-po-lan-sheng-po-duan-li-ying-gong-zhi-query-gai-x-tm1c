@@ -177,6 +177,97 @@ class TestEndToEnd(unittest.TestCase):
             self.assertGreaterEqual(rep.macro_recall_at_k, 0.8)
             self.assertEqual(rep.ood_rejection_accuracy, 1.0)
 
+    def test_required_society_filters_candidates_and_receipt_lists_accepted_cert(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = MarineRopeQueryEngine(db_path=Path(tmp) / "society.sqlite3")
+            # UHMWPE sheath carries only a DNV certificate in the seed policy.
+            ok = engine.process_query(
+                "120tf 64mm Dyneema",
+                sea_area="ARCTIC",
+                ambient_temp_c=-30.0,
+                query_utc="2026-06-01T12:00:00Z",
+                required_society="DNV",
+            )
+            self.assertTrue(ok["accepted"])
+            self.assertEqual(ok["cryo_gate"]["required_society"], "DNV")
+            self.assertTrue(ok["cryo_gate"]["accepted_certificates"])
+            self.assertEqual(ok["cryo_gate"]["accepted_certificates"][0]["society"], "DNV")
+
+            # Requiring a society whose certificate does not cover this sheath blocks it;
+            # the DNV certificate must never substitute for CCS/ABS.
+            blocked = engine.process_query(
+                "120tf 64mm Dyneema",
+                sea_area="ARCTIC",
+                ambient_temp_c=-30.0,
+                query_utc="2026-06-01T12:00:00Z",
+                required_society="CCS",
+            )
+            codes = {b["reason_code"] for b in blocked["cryo_gate"]["blocked_items"]}
+            self.assertIn("REQUIRED_SOCIETY_CERT_MISSING", codes)
+            self.assertEqual(blocked["status_code"], "ALL_CANDIDATES_BLOCKED")
+            self.assertEqual(blocked["cryo_gate"]["accepted_certificates"], [])
+
+    def test_naive_timestamp_crossing_cert_boundary_is_held_without_whole_order_reject(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = MarineRopeQueryEngine(db_path=Path(tmp) / "tz.sqlite3")
+            # Naive wall clock (no Z/offset): envelope straddles the CCS PU cert expiry
+            # 2026-12-31T00:00:00Z, so the PU branch is held rather than guessed.
+            res = engine.process_query(
+                "920kN 64mm Dacron mooring",
+                sea_area="BALTIC_ICE",
+                ambient_temp_c=-25.0,
+                query_utc="2026-12-31T00:00:00",
+            )
+            window = res["cryo_gate"]["time_window"]
+            self.assertTrue(window["tz_uncertain"])
+            codes = {b["reason_code"] for b in res["cryo_gate"]["blocked_items"]}
+            self.assertIn("CERT_TZ_AMBIGUOUS_HOLD", codes)
+
+    def test_rule_update_invalidates_old_conclusions_but_preserves_historic_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = MarineRopeQueryEngine(db_path=Path(tmp) / "rules.sqlite3")
+            first = engine.process_query(
+                "120tf 64mm Dyneema",
+                sea_area="ARCTIC",
+                ambient_temp_c=-30.0,
+                query_utc="2026-06-01T12:00:00Z",
+            )
+            self.assertTrue(first["accepted"])
+            old_receipt_id = first["receipt_id"]
+            old_config = first["config_hash"]
+            old_receipt = engine.receipt_log.get_receipt(old_receipt_id)
+            old_cert_id = old_receipt.accepted_certificates[0].cert_id
+
+            # Publish an edition that removes the DNV polar certificate (rule update).
+            active_rules = engine.hub.get_active_edition().rules_payload
+            pruned_certs = [
+                c for c in active_rules["class_certificates"] if c["cert_id"] != old_cert_id
+            ]
+            pub = engine.publish_lexicon(
+                "r2-drop-dnv-cert",
+                {"class_certificates": pruned_certs},
+                expected_version=1,
+                note="invalidate old cert",
+            )
+            self.assertTrue(pub.accepted)
+
+            # A new inquiry must re-evaluate under the new rules and must not reuse the old verdict.
+            second = engine.process_query(
+                "120tf 64mm Dyneema",
+                sea_area="ARCTIC",
+                ambient_temp_c=-30.0,
+                query_utc="2026-06-01T12:00:00Z",
+            )
+            self.assertNotEqual(second["config_hash"], old_config)
+            self.assertEqual(second["status_code"], "ALL_CANDIDATES_BLOCKED")
+
+            # The historic receipt remains intact with its original issuing basis.
+            historic = engine.receipt_log.get_receipt(old_receipt_id)
+            self.assertIsNotNone(historic)
+            self.assertEqual(historic.config_hash, old_config)
+            self.assertEqual(historic.accepted_certificates[0].cert_id, old_cert_id)
+            self.assertTrue(engine.receipt_log.verify_receipt_digest(historic))
+
 
 if __name__ == "__main__":
     unittest.main()

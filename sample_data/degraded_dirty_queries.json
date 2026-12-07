@@ -33,5 +33,22 @@
     "sea_area": "NORTH_ATLANTIC",
     "ambient_temp_c": 10.0,
     "query_utc": "2026-06-01T12:00:00Z"
+  },
+  {
+    "query_id": "DEG-006",
+    "query": "920kN 64mm Dacron mooring hawser",
+    "sea_area": "BALTIC_ICE",
+    "ambient_temp_c": -25.0,
+    "query_utc": "2026-12-31T00:00:00",
+    "note": "Legacy inquiry without timezone: envelope straddles the CCS renewal point and is held, not guessed or wholesale-rejected"
+  },
+  {
+    "query_id": "DEG-007",
+    "query": "120tf 12-strand 64mm \u5927\u529b\u9a6c mooring",
+    "sea_area": "ARCTIC",
+    "ambient_temp_c": -30.0,
+    "query_utc": "2026-06-01T12:00:00Z",
+    "required_society": "ABS",
+    "note": "Ship mandates ABS but the UHMWPE polar sheath only holds a DNV certificate; other-society certs cannot substitute"
   }
 ]

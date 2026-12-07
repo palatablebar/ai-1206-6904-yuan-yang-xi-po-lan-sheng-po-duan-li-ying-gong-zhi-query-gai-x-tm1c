@@ -88,6 +88,7 @@ def dispatch(
             sea_area=body.get("sea_area"),
             ambient_temp_c=body.get("ambient_temp_c"),
             query_utc=body.get("query_utc"),
+            required_society=body.get("required_society"),
             strict_acyclic=bool(body.get("strict_acyclic", False)),
             persist_receipt=bool(body.get("persist_receipt", True)),
         )
@@ -145,6 +146,7 @@ def dispatch(
                 expected_relevants=tuple(c.get("expected_relevants", [])),
                 expected_blocked_targets=tuple(c.get("expected_blocked_targets", [])),
                 expected_ood=bool(c.get("expected_ood", False)),
+                required_society=c.get("required_society"),
             )
             for c in raw_cases
         ]

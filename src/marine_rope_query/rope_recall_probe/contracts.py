@@ -18,6 +18,7 @@ class ProbeQueryCase:
     expected_relevants: Tuple[str, ...]
     expected_blocked_targets: Tuple[str, ...]
     expected_ood: bool = False
+    required_society: str | None = None
 
 
 @dataclass(frozen=True)

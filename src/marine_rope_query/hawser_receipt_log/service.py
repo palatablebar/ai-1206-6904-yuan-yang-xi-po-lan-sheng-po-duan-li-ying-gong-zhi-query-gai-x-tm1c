@@ -12,9 +12,11 @@ from typing import Dict, List, Tuple
 from marine_rope_query.cryo_sheath_gate.contracts import CryoGateDecision
 from marine_rope_query.fiber_alias_tree.contracts import RewriteTreeResult
 from marine_rope_query.hawser_receipt_log.contracts import (
+    AcceptedCertificateRecord,
     BlockedSubstitutionRecord,
     ExportResult,
     HawserDecisionReceipt,
+    TimeWindowEvidence,
 )
 from marine_rope_query.mooring_rank_cal.contracts import RankingOutcome
 from marine_rope_query.sqlite_wal import (
@@ -100,6 +102,33 @@ class HawserReceiptLogService:
             for cand in ranking.candidates
         )
 
+        accepted_cert_records = tuple(
+            AcceptedCertificateRecord(
+                cert_id=ac.cert_id,
+                society=ac.society,
+                sheath_code=ac.sheath_code,
+                valid_from_utc=ac.valid_from_utc,
+                valid_until_utc=ac.valid_until_utc,
+                min_temp_c=ac.min_temp_c,
+                accepted_at_utc=ac.accepted_at_utc,
+            )
+            for ac in cryo_decision.accepted_certificates
+        )
+
+        window = cryo_decision.time_window
+        time_window_evidence = (
+            TimeWindowEvidence(
+                raw_query_ts=window.raw_query_ts,
+                anchor_utc=window.anchor_utc,
+                tz_uncertain=window.tz_uncertain,
+                plausible_utc_from=window.plausible_utc_from,
+                plausible_utc_until=window.plausible_utc_until,
+                assumed_offsets=tuple(window.assumed_offsets),
+            )
+            if window is not None
+            else None
+        )
+
         unsigned_payload = {
             "receipt_id": receipt_id,
             "query_id": query_id,
@@ -112,7 +141,10 @@ class HawserReceiptLogService:
             "sea_area": cryo_decision.sea_area,
             "ambient_temp_c": cryo_decision.ambient_temp_c,
             "query_utc": cryo_decision.query_utc,
+            "required_society": cryo_decision.required_society,
+            "time_window_evidence": asdict(time_window_evidence) if time_window_evidence else None,
             "approved_candidates": list(approved_dicts),
+            "accepted_certificates": [asdict(item) for item in accepted_cert_records],
             "blocked_substitutions": [asdict(item) for item in blocked],
             "free_energy": ranking.calibration.free_energy,
             "created_at": created_at,
@@ -136,6 +168,9 @@ class HawserReceiptLogService:
             digest_sha256=digest,
             created_at=created_at,
             cache_hit=False,
+            required_society=cryo_decision.required_society,
+            time_window_evidence=time_window_evidence,
+            accepted_certificates=accepted_cert_records,
         )
 
         serialized = json.dumps({**unsigned_payload, "digest_sha256": digest}, ensure_ascii=False)
@@ -168,6 +203,12 @@ class HawserReceiptLogService:
             BlockedSubstitutionRecord(**item)
             for item in data.get("blocked_substitutions", ())  # type: ignore[arg-type]
         )
+        accepted_certs = tuple(
+            AcceptedCertificateRecord(**item)
+            for item in data.get("accepted_certificates", ())  # type: ignore[arg-type]
+        )
+        window_data = data.get("time_window_evidence")
+        time_window_evidence = TimeWindowEvidence(**window_data) if window_data else None
         return HawserDecisionReceipt(
             receipt_id=str(data["receipt_id"]),
             query_id=str(data["query_id"]),
@@ -186,6 +227,9 @@ class HawserReceiptLogService:
             digest_sha256=str(data["digest_sha256"]),
             created_at=str(data["created_at"]),
             cache_hit=cache_hit,
+            required_society=data.get("required_society"),  # type: ignore[arg-type]
+            time_window_evidence=time_window_evidence,
+            accepted_certificates=accepted_certs,
         )
 
     def get_receipt(self, receipt_id: str) -> HawserDecisionReceipt | None:
@@ -210,6 +254,9 @@ class HawserReceiptLogService:
                 digest_sha256=cached.digest_sha256,
                 created_at=cached.created_at,
                 cache_hit=True,
+                required_society=cached.required_society,
+                time_window_evidence=cached.time_window_evidence,
+                accepted_certificates=cached.accepted_certificates,
             )
         with self._store.read_session() as conn:
             row = conn.execute(
@@ -250,7 +297,12 @@ class HawserReceiptLogService:
             "sea_area": receipt.sea_area,
             "ambient_temp_c": receipt.ambient_temp_c,
             "query_utc": receipt.query_utc,
+            "required_society": receipt.required_society,
+            "time_window_evidence": asdict(receipt.time_window_evidence)
+            if receipt.time_window_evidence
+            else None,
             "approved_candidates": list(receipt.approved_candidates),
+            "accepted_certificates": [asdict(item) for item in receipt.accepted_certificates],
             "blocked_substitutions": [asdict(item) for item in receipt.blocked_substitutions],
             "free_energy": receipt.free_energy,
             "created_at": receipt.created_at,
